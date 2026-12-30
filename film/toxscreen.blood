@@ -1,0 +1,619 @@
+namespace bloodshot.toxscreen
+
+priv const OUTER: f32 = 0.5
+priv const INNER: f32 = 0.45
+priv const METAL: f32 = 0.4495
+priv const PLASMA: f32 = 0.4485
+priv const BOWL: f32 = 0.5
+priv const SURFACE: f32 = 3.35
+priv const HOVER: f32 = 0.18
+priv const SPIN_RATE: f32 = 26.0
+priv const SPIN_DECAY: f32 = 0.18
+priv const SWIRLS: u64 = 48
+priv const LOW_LEVELS: u64 = 48
+priv const FLECKS: u64 = 150
+
+priv const SPIN: u64 = 2400
+priv const HIT: u64 = 4800
+priv const ROW: u64 = 7200
+priv const BEAT: u64 = 600
+priv const WIDE: u64 = 12000
+priv const DROP: u64 = 16800
+priv const LAND: u64 = 18000
+priv const SIGN: u64 = 20400
+priv const END: u64 = 22800
+
+priv const HEAVY: u8 = 16
+priv const BOOK: u8 = 17
+priv const BONE: ui.Color = ui.Color.srgb(245u8, 236u8, 231u8, 1.0)
+priv const DIM: ui.Color = ui.Color.srgb(178u8, 160u8, 156u8, 1.0)
+priv const RED: ui.Color = ui.Color.srgb(255u8, 58u8, 58u8, 1.0)
+
+priv const SLACK: f32 = 0.9197
+priv const DROP_SHARE: f32 = 0.00251
+priv const EVERY: [f32; 21] = [0.9505, 0.9197, 0.8935, 0.6998, 0.6731, 0.6025, 0.6023, 0.5238, 0.5097, 0.4731, 0.4399, 0.4211, 0.4112, 0.3975, 0.3683, 0.3546, 0.3235, 0.3198, 0.2708, 0.2573, 0.239]
+
+priv struct Reading {
+    app: str
+    share: f32
+    size: str
+}
+
+priv fn readings() -> Vec<Reading> { [
+    Reading { app: "Notion", share: 0.9505, size: "283 MB of 297 MB" }
+    Reading { app: "Figma", share: 0.8935, size: "262 MB of 293 MB" }
+    Reading { app: "Postman", share: 0.6023, size: "223 MB of 370 MB" }
+    Reading { app: "Cursor", share: 0.4211, size: "464 MB of 1.1 GB" }
+    Reading { app: "Claude", share: 0.3235, size: "240 MB of 741 MB" }
+    Reading { app: "VS Code", share: 0.3198, size: "511 MB of 1.6 GB" }
+    Reading { app: "ChatGPT", share: 0.239, size: "393 MB of 1.6 GB" }
+] }
+
+priv fn v3(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
+priv fn ms(n: u64) -> u64 { bloodshot.ms(n) }
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+priv fn eased(e: bloodshot.Ease, t: u64, start_ms: u64, dur_ms: u64) -> f32 {
+    bloodshot.ease_at(e, bloodshot.ramp(t, ms(start_ms), ms(dur_ms)))
+}
+priv fn dice(i: u64, salt: u64) -> f32 {
+    let x = std.f32.sin(i.to_f32() * 12.9898 + salt.to_f32() * 78.233) * 43758.547
+    x - std.f32.floor(x)
+}
+
+priv fn push_bowl(mut path: Vec<bloodshot.Profile3D>, radius: f32, from: f32, to: f32, steps: u64) {
+    for i in 0..=steps {
+        let a = from + (to - from) * i.to_f32() / steps.to_f32()
+        path.push(p(radius * std.f32.sin(a), BOWL - radius * std.f32.cos(a)))
+    }
+}
+
+priv fn glass() -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = []
+    push_bowl(mut path, OUTER, 0.0, std.f32.PI * 0.5, 24)
+    path.push(p(OUTER, 2.5))
+    path.push(p(OUTER, 4.38))
+    path.push(p(OUTER - 0.01, 4.4))
+    path.push(p(INNER + 0.01, 4.4))
+    path.push(p(INNER, 4.38))
+    path.push(p(INNER, 2.5))
+    push_bowl(mut path, INNER, std.f32.PI * 0.5, 0.0, 24)
+    bloodshot.Mesh3D.lathe(path, 128)
+}
+
+priv fn stopper() -> bloodshot.Mesh3D {
+    bloodshot.Mesh3D.lathe_scalloped([
+        p(0.0, 3.98), p(0.44, 3.98), p(0.44, 4.1), p(0.55, 4.1), p(0.6, 4.12), p(0.62, 4.16)
+        p(0.62, 4.8), p(0.6, 4.86), p(0.56, 4.89), p(0.4, 4.9), p(0.36, 4.86), p(0.0, 4.84)
+    ], [0.0, 0.0, 0.0, 0.0, 0.0, 0.035, 0.035, 0.0, 0.0, 0.0, 0.0, 0.0], bloodshot.ScallopOptions {
+        segments: 288u32, flutes: 36u32, shape_power: 0.7, crease_deg: 40.0
+    })
+}
+
+priv fn blood_lid(swirl: f32) -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..=28 {
+        let u = 1.0 - i.to_f32() / 28.0
+        let lip = 0.05 * std.f32.exp(-(1.0 - u) * PLASMA / 0.045)
+        path.push(p(PLASMA * u, swirl * (u * u - 0.5) + lip))
+    }
+    bloodshot.Mesh3D.lathe(path, 128)
+}
+
+priv fn bowl(radius: f32, level: f32) -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = []
+    let reach = std.f32.acos(std.f32.clamp((BOWL - level) / radius, -1.0, 1.0))
+    push_bowl(mut path, radius, 0.0, reach, 24)
+    let edge = radius * std.f32.sin(reach)
+    path.push(p(edge * 0.985, level + 0.006))
+    path.push(p(edge * 0.9, level + 0.012))
+    path.push(p(0.0, level + 0.016))
+    bloodshot.Mesh3D.lathe(path, 128)
+}
+
+priv fn open_bowl() -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = []
+    push_bowl(mut path, METAL, 0.0, std.f32.PI * 0.5, 24)
+    bloodshot.Mesh3D.lathe(path, 128)
+}
+
+priv fn sleeve(radius: f32) -> bloodshot.Mesh3D { bloodshot.Mesh3D.lathe([p(radius, 0.0), p(radius, 1.0)], 128) }
+
+priv fn metal_lid() -> bloodshot.Mesh3D {
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..=10 {
+        let a = std.f32.PI * 0.5 * i.to_f32() / 10.0
+        path.push(p(METAL - 0.07 + 0.07 * std.f32.cos(a), -0.07 + 0.07 * std.f32.sin(a)))
+    }
+    path.push(p(0.0, 0.004))
+    bloodshot.Mesh3D.lathe(path, 128)
+}
+
+priv fn volume(level: f32) -> f32 {
+    let bottom = BOWL - INNER
+    if level <= bottom { return 0.0 }
+    if level <= BOWL {
+        let d = level - bottom
+        return std.f32.PI * d * d * (3.0 * INNER - d) / 3.0
+    }
+    std.f32.PI * INNER * INNER * (INNER * 2.0 / 3.0 + level - BOWL)
+}
+
+priv fn level_for(share: f32) -> f32 {
+    let goal = volume(SURFACE) * share
+    let lo = BOWL - INNER
+    let hi = SURFACE
+    for _ in 0..30 {
+        let mid = (lo + hi) * 0.5
+        if volume(mid) < goal { lo = mid } else { hi = mid }
+    }
+    (lo + hi) * 0.5
+}
+
+priv const LOW_TOP: f32 = 0.62
+
+priv fn drop_radius() -> f32 {
+    std.f32.pow(volume(SURFACE) * DROP_SHARE * 0.75 / std.f32.PI, 1.0 / 3.0)
+}
+
+@derive(Copy)
+priv struct Fleck {
+    angle: f32
+    height: f32
+    size: f32
+    delay: f32
+}
+
+pub struct Lab {
+    glass: bloodshot.MeshId
+    stopper: bloodshot.MeshId
+    blood_bowl: bloodshot.MeshId
+    blood_sleeve: bloodshot.MeshId
+    blood_lids: Vec<bloodshot.MeshId>
+    metal_bowl: bloodshot.MeshId
+    metal_sleeve: bloodshot.MeshId
+    metal_lid: bloodshot.MeshId
+    metal_low: Vec<bloodshot.MeshId>
+    ball: bloodshot.MeshId
+    puddle: bloodshot.MeshId
+    panel: bloodshot.MeshId
+    floor: bloodshot.MeshId
+    flecks: Vec<Fleck>
+    readings: Vec<Reading>
+}
+
+priv fn glass_material() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v3(1.0, 1.0, 1.0), roughness: 0.0, ior: 1.47, transparent_shadows: true
+    }
+}
+priv fn chrome_material() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v3(0.9, 0.91, 0.93), metallic: 1.0, roughness: 0.06 }
+}
+priv fn blood_material() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v3(0.27, 0.0016, 0.0045), roughness: 0.34, clearcoat: 1.0, coat_roughness: 0.05, coat_ior: 1.37
+    }
+}
+
+priv fn stand(at: bloodshot.V3, from: f32, to: f32) -> bloodshot.Transform3D {
+    bloodshot.Transform3D { y: v3(0.0, to - from, 0.0), origin: at.add(v3(0.0, from, 0.0)) }
+}
+
+priv fn draw_tube(lab: Lab, mut s: bloodshot.Scene3D, at: bloodshot.V3, share: f32, swirl: f32) {
+    let pose = bloodshot.Transform3D.at(at)
+    s.instance(lab.glass, pose, glass_material())
+    let edge = SURFACE + swirl * 0.5
+    s.instance(lab.blood_bowl, pose, blood_material())
+    s.instance(lab.blood_sleeve, stand(at, BOWL, edge + 0.05), blood_material())
+    let lid = (swirl / 1.1 * (SWIRLS - 1).to_f32() + 0.5).to_u64()
+    s.instance(lab.blood_lids[lid], bloodshot.Transform3D.at(at.add(v3(0.0, SURFACE, 0.0))), blood_material())
+    if share <= 0.0005 { return }
+    let level = level_for(share) + swirl * 0.5 * ui.clamp01(share * 2.0)
+    if level < LOW_TOP {
+        let k = (level - (BOWL - INNER)) / (LOW_TOP - (BOWL - INNER)) * LOW_LEVELS.to_f32()
+        let ix = std.num.min<u64>(k.to_u64(), LOW_LEVELS - 1)
+        s.instance(lab.metal_low[ix], pose, chrome_material())
+        return
+    }
+    s.instance(lab.metal_bowl, pose, chrome_material())
+    s.instance(lab.metal_sleeve, stand(at, BOWL, level - 0.07), chrome_material())
+    s.instance(lab.metal_lid, bloodshot.Transform3D.at(at.add(v3(0.0, level, 0.0))), chrome_material())
+}
+
+priv fn draw_stopper(lab: Lab, mut s: bloodshot.Scene3D, at: bloodshot.V3, open: f32, close: f32) {
+    s.moving_instance_trs(lab.stopper, bloodshot.Transform3D.at(at).yaw(open), bloodshot.Transform3D.at(at).yaw(close),
+        bloodshot.Material3D { albedo: v3(0.2, 0.003, 0.007), roughness: 0.5, clearcoat: 0.25, coat_roughness: 0.3 })
+}
+
+priv fn spin_rate(t: f32) -> f32 {
+    let from = SPIN.to_f32() / 1000.0
+    let hit = HIT.to_f32() / 1000.0
+    if t <= from { return 0.0 }
+    let u = (t - from) / (hit - from)
+    if u < 1.0 { u * u } else { std.f32.exp(-(t - hit) / SPIN_DECAY) }
+}
+
+priv fn spin_angle(t: f32) -> f32 {
+    let from = SPIN.to_f32() / 1000.0
+    let hit = HIT.to_f32() / 1000.0
+    if t <= from { return 0.0 }
+    let whole = (hit - from) / 3.0
+    let u = (t - from) / (hit - from)
+    let turns = if u < 1.0 { whole * u * u * u } else { whole + SPIN_DECAY * (1.0 - std.f32.exp(-(t - hit) / SPIN_DECAY)) }
+    turns * SPIN_RATE
+}
+
+priv fn slack_share(t: f32) -> f32 {
+    let u = ui.clamp01((t - SPIN.to_f32() / 1000.0 - 0.15) / 2.25)
+    SLACK * std.f32.pow(u, 2.4)
+}
+
+priv fn fleck_pose(f: Fleck, t: f32, level: f32) -> Option<bloodshot.Transform3D> {
+    let sink = ui.clamp01((t - SPIN.to_f32() / 1000.0 - f.delay) / 1.1)
+    let y = f.height + 0.03 * std.f32.sin(t * 1.3 + f.angle * 3.0) - 0.05 * std.f32.min(t, 2.4) - (f.height - 0.55) * sink * sink
+    let alive = ui.clamp01((y - level + 0.02) / 0.12)
+    if alive <= 0.02 { return .None }
+    let a = f.angle + 0.05 * t + spin_angle(t) * mix(0.75, 1.0, f.delay)
+    let out = v3(std.f32.sin(a), 0.0, std.f32.cos(a))
+    let size = f.size * alive
+    .Some(bloodshot.Transform3D.align_y(out.mul(PLASMA - 0.004).add(v3(0.0, HOVER + std.f32.max(y, BOWL), 0.0)), out).scaled(size, 0.0055, size))
+}
+
+priv fn draw_flecks(lab: Lab, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
+    if t > HIT.to_f32() / 1000.0 + 0.1 { return }
+    let share = slack_share(t)
+    let level = if share <= 0.0005 { 0.0 } else { level_for(share) }
+    for f in lab.flecks {
+        if fleck_pose(f, t, level) is .Some(open) {
+            let close = fleck_pose(f, t + shutter, level) ?? open
+            s.moving_instance_trs(lab.ball, open, close, chrome_material())
+        }
+    }
+}
+
+priv fn reading_at(t: u64) -> u64 { std.num.min<u64>((t - ms(ROW)) / ms(BEAT), 6) }
+
+priv fn gauge(lab: Lab, t: u64) -> f32 {
+    if t < ms(ROW) { return slack_share(bloodshot.secs(t)) }
+    let i = reading_at(t)
+    let from = if i == 0 { SLACK } else { lab.readings[i - 1].share }
+    mix(from, lab.readings[i].share, eased(bloodshot.Ease.BackOut, t, ROW + i * BEAT, 380))
+}
+
+priv fn punch(t: u64) -> f32 {
+    if t < ms(ROW) { return 0.0 }
+    std.f32.exp(-bloodshot.secs(t - ms(ROW + reading_at(t) * BEAT)) / 0.13)
+}
+
+priv fn dial(t: u64) -> f32 {
+    if t < ms(ROW) { return 0.0 }
+    let i = reading_at(t)
+    1.05 * (i.to_f32() + eased(bloodshot.Ease.ExpoOut, t, ROW + i * BEAT, 480))
+}
+
+priv fn tube_camera(t: u64) -> bloodshot.Camera3D {
+    let glide = bloodshot.Ease.Bezier { x1: 0.4, y1: 0.0, x2: 0.3, y2: 1.0 }
+    let open = bloodshot.ramp(t, 0, ms(SPIN))
+    let lean = eased(glide, t, SPIN, HIT - SPIN)
+    let back = eased(bloodshot.Ease.ExpoOut, t, HIT, 700)
+    let creep = bloodshot.ramp(t, ms(HIT), ms(ROW - HIT))
+    let dist = mix(mix(mix(6.6, 8.4, open), 8.6, lean), 15.6 - 0.5 * creep, back) - 0.55 * punch(t)
+    let aim_y = mix(mix(mix(1.75, 2.0, open), 2.85, lean), 2.62, back)
+    let rise = mix(mix(0.35, 0.45, open), mix(2.7, 0.5, back), if back > 0.0 { 1.0 } else { lean })
+    let x = 0.137 * dist
+    bloodshot.Camera3D.photograph(v3(x - 0.02 * dist, aim_y + rise, dist), v3(x, aim_y, 0.0), dist, 0.24, 0.66, 3.2)
+}
+
+priv fn wide_camera(t: u64) -> bloodshot.Camera3D {
+    let u = eased(bloodshot.Ease.Bezier { x1: 0.1, y1: 0.72, x2: 0.3, y2: 1.0 }, t, WIDE, 4700)
+    let eye = v3(-8.4, mix(8.4, 7.2, u), mix(32.6, 35.5, u))
+    let aim = v3(-1.1, mix(5.7, 6.3, u), 0.0)
+    bloodshot.Camera3D.photograph(eye, aim, aim.sub(eye).length(), 0.24, 0.5, 11.0)
+}
+
+priv fn drop_camera(t: u64) -> bloodshot.Camera3D {
+    let u = bloodshot.ramp(t, ms(DROP), ms(END - DROP))
+    let dist = mix(5.6, 5.0, u)
+    let x = 0.137 * dist
+    bloodshot.Camera3D.photograph(v3(x - 0.02 * dist, 1.55, dist), v3(x, 0.92, 0.0), dist, 0.24, 0.66, 3.2)
+}
+
+priv fn camera(t: u64) -> bloodshot.Camera3D {
+    if t < ms(WIDE) { tube_camera(t) } else if t < ms(DROP) { wide_camera(t) } else { drop_camera(t) }
+}
+
+priv fn light_tubes(lab: Lab, mut s: bloodshot.Scene3D, x: f32, gain: f32) {
+    s.silk(lab.panel, v3(x - 4.6, 3.4, 3.4), v3(1.1, 0.0, 1.5), v3(0.0, 9.0, 0.0), v3(13.0, 13.4, 14.6).mul(gain))
+    s.silk(lab.panel, v3(x + 5.2, 3.6, 1.4), v3(0.3, 0.0, 1.3), v3(0.0, 9.0, 0.0), v3(12.0, 4.4, 3.8).mul(gain))
+    s.silk(lab.panel, v3(x + 0.6, 7.6, 7.0), v3(5.0, 0.0, 0.0), v3(0.0, 1.6, -2.0), v3(5.0, 4.6, 4.4).mul(gain))
+    s.silk(lab.panel, v3(x - 1.4, 3.2, 11.0), v3(7.0, 0.0, 2.0), v3(0.0, 9.0, 0.0), v3(3.1, 3.15, 3.4).mul(gain))
+    s.silk(lab.panel, v3(x + 5.0, 3.0, 8.5), v3(3.4, 0.0, -2.6), v3(0.0, 8.0, 0.0), v3(2.4, 2.1, 2.1).mul(gain))
+}
+
+priv fn draw_world(lab: Lab, t: u64, mut stage: bloodshot.Stage) {
+    let shutter = stage.shutter_s
+    let close_t = t + (shutter * 1_000_000_000.0).to_u64()
+    let now = bloodshot.secs(t)
+    stage.scene3d.begin_shutter(camera(t), camera(close_t), bloodshot.Trace3D {
+        spp: 48u32, bounces: 10u32, exposure: 1.12, firefly_limit: 8.0, environment: v3(0.006, 0.002, 0.003)
+    })
+    let crowd = t >= ms(WIDE) && t < ms(DROP)
+    stage.scene3d.instance(lab.floor, bloodshot.Transform3D {}, bloodshot.Material3D {
+        albedo: v3(0.014, 0.002, 0.003), roughness: if crowd { 0.75 } else { 0.28 }, specular_weight: if crowd { 0.06 } else { 0.45 }
+    })
+    if t < ms(DROP) {
+        let width: f32 = if t < ms(WIDE) { 4.0 } else { 34.0 }
+        stage.scene3d.silk(lab.panel, v3(-0.5, 3.4, -5.0), v3(width, 0.0, 0.0), v3(0.0, 7.0, 0.0), v3(1.3, 0.12, 0.1))
+    }
+    if t < ms(WIDE) {
+        light_tubes(lab, mut stage.scene3d, 0.0, 1.0)
+        let at = v3(0.0, HOVER, 0.0)
+        let rate = spin_rate(now)
+        draw_tube(lab, mut stage.scene3d, at, gauge(lab, t), 1.1 * rate * rate)
+        draw_stopper(lab, mut stage.scene3d, at, spin_angle(now) + dial(t), spin_angle(now + shutter) + dial(close_t))
+        draw_flecks(lab, mut stage.scene3d, now, shutter)
+    } else if t < ms(DROP) {
+        light_tubes(lab, mut stage.scene3d, -9.0, 1.3)
+        light_tubes(lab, mut stage.scene3d, 1.0, 1.3)
+        light_tubes(lab, mut stage.scene3d, 11.0, 1.3)
+        for i in 0..21 {
+            let at = v3((i.to_f32() - 10.0) * 1.36, HOVER, 0.0)
+            draw_tube(lab, mut stage.scene3d, at, EVERY[i] * eased(bloodshot.Ease.CubicOut, t, WIDE + i * 55, 700), 0.0)
+            draw_stopper(lab, mut stage.scene3d, at, 0.0, 0.0)
+        }
+    } else {
+        light_tubes(lab, mut stage.scene3d, 0.0, 0.9)
+        stage.scene3d.silk(lab.panel, v3(0.0, 1.6, -5.0), v3(2.2, 0.0, 0.0), v3(0.0, 5.0, 0.0), v3(0.62, 0.05, 0.045))
+        let at = v3(0.0, HOVER, 0.0)
+        stage.scene3d.instance(lab.glass, bloodshot.Transform3D.at(at), glass_material())
+        draw_drop(lab, mut stage.scene3d, at, t, close_t)
+    }
+}
+
+priv fn drop_y(t: u64) -> f32 {
+    let u = bloodshot.ramp(t, ms(DROP), ms(LAND - DROP))
+    let rest = BOWL - INNER + drop_radius()
+    mix(6.0, rest, u * u)
+}
+
+priv fn draw_drop(lab: Lab, mut s: bloodshot.Scene3D, at: bloodshot.V3, t: u64, close_t: u64) {
+    if t < ms(LAND) {
+        let r = drop_radius()
+        let pose = bloodshot.Transform3D.at(at.add(v3(0.0, drop_y(t), 0.0))).scaled(r * 0.94, r * 1.13, r * 0.94)
+        let close = bloodshot.Transform3D.at(at.add(v3(0.0, drop_y(close_t), 0.0))).scaled(r * 0.94, r * 1.13, r * 0.94)
+        s.moving_instance(lab.ball, pose, close, blood_material())
+        return
+    }
+    let dt = bloodshot.secs(t - ms(LAND))
+    let ring = std.f32.exp(-7.0 * dt) * std.f32.cos(24.0 * dt)
+    let floor = BOWL - INNER
+    let wide = 1.0 - 0.5 * ring
+    let tall = 1.0 + 1.6 * ring
+    let pose = bloodshot.Transform3D.at(at.add(v3(0.0, floor * (1.0 - tall), 0.0))).scaled(wide, std.f32.max(tall, 0.35), wide)
+    s.instance(lab.puddle, pose, blood_material())
+}
+
+priv fn puddle_level() -> f32 {
+    let goal = volume(SURFACE) * DROP_SHARE
+    let lo = BOWL - INNER
+    let hi = BOWL
+    for _ in 0..30 {
+        let mid = (lo + hi) * 0.5
+        if volume(mid) < goal { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+priv fn block(t: u64, enter_ms: u64, leave_ms: u64) -> bloodshot.gpu.LayerTransform {
+    let enter = eased(bloodshot.Ease.ExpoOut, t, enter_ms, 420)
+    let leave = eased(bloodshot.Ease.CubicIn, t, leave_ms - 150, 132)
+    bloodshot.gpu.LayerTransform {
+        tx: 32.0 * (1.0 - enter) - 90.0 * leave
+        opacity: bloodshot.ramp(t, ms(enter_ms), ms(90)) * (1.0 - leave)
+    }
+}
+
+priv fn shown(t: u64, enter_ms: u64, leave_ms: u64) -> bool { t >= ms(enter_ms) && t < ms(leave_ms) }
+
+priv fn line(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, text: str, x: f32, y: f32, size: f32, face: u8, ink: ui.Color) {
+    let style = bloodshot.TypeStyle { size_pt: size, face, ink }
+    stage.type_line(mut v, key, text, bloodshot.StyledTextSpec { x, y, style })
+}
+
+priv fn result(mut v: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, r: Reading) {
+    let percent = (r.share * 100.0 + 0.5).to_u64()
+    line(mut v, mut stage, "app", r.app, 438.0, 118.0, 58.0, HEAVY, BONE)
+    line(mut v, mut stage, "percent", "$percent%", 430.0, 142.0, 214.0, HEAVY, RED)
+    line(mut v, mut stage, "metal", "Chromium", 438.0, 356.0, 58.0, HEAVY, BONE)
+    line(mut v, mut stage, "size", r.size, 440.0, 424.0, 28.0, BOOK, DIM)
+}
+
+priv fn draw_words(lab: Lab, t: u64, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    if shown(t, 0, SPIN) {
+        let at = block(t + ms(400), 0, SPIN + 400)
+        stage.layer_begin(v, at)
+        line(mut v, mut stage, "hook1", "I ran a", 440.0, 128.0, 92.0, HEAVY, BONE)
+        line(mut v, mut stage, "hook2", "tox screen", 440.0, 212.0, 92.0, HEAVY, RED)
+        line(mut v, mut stage, "hook3", "on my Mac.", 440.0, 296.0, 92.0, HEAVY, BONE)
+        stage.layer_end(v)
+    }
+    if shown(t, SPIN, HIT) {
+        stage.layer_begin(v, block(t, SPIN, HIT))
+        line(mut v, mut stage, "seek1", "Checking for", 440.0, 170.0, 78.0, HEAVY, BONE)
+        line(mut v, mut stage, "seek2", "heavy metal.", 440.0, 244.0, 78.0, HEAVY, BONE)
+        stage.layer_end(v)
+    }
+    if shown(t, HIT, ROW) {
+        stage.layer_begin(v, block(t, HIT, ROW + 200))
+        result(mut v, mut stage, Reading { app: "Slack", share: SLACK, size: "262 MB of 285 MB" })
+        stage.layer_end(v)
+    }
+    if shown(t, ROW, WIDE) {
+        let i = reading_at(t)
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: 20.0 * (1.0 - eased(bloodshot.Ease.ExpoOut, t, ROW + i * BEAT, 360)) })
+        result(mut v, mut stage, lab.readings[i])
+        stage.layer_end(v)
+    }
+    if shown(t, WIDE, DROP) {
+        stage.layer_begin(v, block(t, WIDE, DROP + 200))
+        line(mut v, mut stage, "verdict", "Positive.", 60.0, 34.0, 112.0, HEAVY, RED)
+        stage.layer_end(v)
+    }
+    if shown(t, WIDE + BEAT, DROP) {
+        stage.layer_begin(v, block(t, WIDE + BEAT, DROP + 200))
+        line(mut v, mut stage, "times", "21 times.", 60.0, 134.0, 112.0, HEAVY, BONE)
+        stage.layer_end(v)
+    }
+    if shown(t, WIDE + 4 * BEAT, DROP) {
+        stage.layer_begin(v, block(t, WIDE + 4 * BEAT, DROP + 200))
+        line(mut v, mut stage, "sum", "6.2 GB", 560.0, 34.0, 112.0, HEAVY, BONE)
+        line(mut v, mut stage, "what", "of Chromium", 562.0, 150.0, 58.0, HEAVY, DIM)
+        stage.layer_end(v)
+    }
+    if shown(t, LAND, SIGN) {
+        stage.layer_begin(v, block(t, LAND, SIGN))
+        line(mut v, mut stage, "self", "The test itself", 438.0, 118.0, 58.0, HEAVY, BONE)
+        line(mut v, mut stage, "tiny", "0.7 MB", 432.0, 164.0, 160.0, HEAVY, BONE)
+        line(mut v, mut stage, "clean", "0% Chromium", 438.0, 334.0, 58.0, HEAVY, RED)
+        line(mut v, mut stage, "scale", "Drop to scale with Slack", 440.0, 404.0, 28.0, BOOK, DIM)
+        stage.layer_end(v)
+    }
+    if shown(t, SIGN, END) {
+        stage.layer_begin(v, block(t, SIGN, END + 400))
+        line(mut v, mut stage, "name", "toxscreen", 436.0, 176.0, 118.0, HEAVY, BONE)
+        line(mut v, mut stage, "made", "Written in Blood.", 440.0, 304.0, 58.0, HEAVY, RED)
+        stage.layer_end(v)
+    }
+}
+
+impl bloodshot.Painter for Lab {
+    fn draw(r: Lab, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("lab", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            draw_world(r, sample.t_ns, mut stage)
+            draw_words(r, sample.t_ns, mut stage, mut v)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.05, bloom_threshold: 1.0, bloom_intensity: 0.1, bloom_radius_px: 28.0, star_intensity: 0.0
+                halation_intensity: 0.12, vignette: 0.24, grain: 0.012
+                ambient_rgb: ui.Color.srgb(34u8, 6u8, 9u8, 1.0), ambient_strength: 1.0
+                ambient_u: 0.3, ambient_v: 0.5, ambient_radius: 0.8
+            })
+        }
+    }
+}
+
+priv fn build_lab(mut g: bloodshot.Geometry3D) -> Lab {
+    let lids: Vec<bloodshot.MeshId> = []
+    for i in 0..SWIRLS { lids.push(g.add(blood_lid(1.1 * i.to_f32() / (SWIRLS - 1).to_f32()))) }
+    let low: Vec<bloodshot.MeshId> = []
+    let base = BOWL - INNER
+    for i in 0..LOW_LEVELS {
+        low.push(g.add(bowl(METAL, base + (LOW_TOP - base) * (i + 1).to_f32() / LOW_LEVELS.to_f32())))
+    }
+    let flecks: Vec<Fleck> = []
+    for i in 0..FLECKS {
+        flecks.push(Fleck {
+            angle: dice(i, 1) * std.f32.TAU, height: mix(0.6, 3.2, dice(i, 2))
+            size: mix(0.012, 0.075, dice(i, 3) * dice(i, 4)), delay: dice(i, 5)
+        })
+    }
+    Lab {
+        glass: g.add(glass()), stopper: g.add(stopper()), blood_bowl: g.add(bowl(PLASMA, BOWL)), blood_sleeve: g.add(sleeve(PLASMA))
+        blood_lids: move lids, metal_bowl: g.add(open_bowl()), metal_sleeve: g.add(sleeve(METAL)), metal_lid: g.add(metal_lid())
+        metal_low: move low, ball: g.add(bloodshot.Mesh3D.sphere(1.0, 2)), puddle: g.add(bowl(PLASMA, puddle_level()))
+        panel: g.add(bloodshot.Mesh3D.panel()), floor: g.add(bloodshot.Mesh3D.cyclorama(160.0, 40.0, -16.0, 5.0, 30.0))
+        flecks: move flecks, readings: readings()
+    }
+}
+
+priv fn soundtrack() -> audio.Buffer {
+    let score = audio.Score.new(audio.Groove.straight(100.0), audio.Key.d_minor(), ms(END))
+    let kit = audio.Rack.braun_kit()
+    score.reese_note(audio.ReeseSpec { at_ns: 0, dur_ns: ms(HIT - 60), midi: 26.0, vel: 0.42 })
+    score.swell(audio.SwellCue { end_ns: ms(HIT), len_ns: ms(1800), gain_db: -7.0, bright: 0.6 })
+    score.boom(audio.BoomSpec { at_ns: ms(HIT), midi: 26.0, decay_ms: 1300.0 })
+    score.braam(audio.BraamSpec { at_ns: ms(HIT), dur_ns: ms(1500), midi: 26.0, swell_ms: 60.0, vel: 0.62 })
+    score.drums(kit, .Kick, 4, 5, "x...x...x...x...", "9...8...9...8...")
+    score.drums(kit, .ClosedHat, 4, 5, "..x.x.x...x.x.xx", "..5.3.6...5.3.64")
+    score.drums(kit, .Clap, 4, 5, "....x.......x...", "....7.......7...")
+    for i in 0..7 { score.reese_note(audio.ReeseSpec { at_ns: ms(ROW + i * BEAT), dur_ns: ms(480), midi: if i % 4 == 3 { 29.0 } else { 26.0 }, vel: 1.0 }) }
+    score.swell(audio.SwellCue { end_ns: ms(WIDE), len_ns: ms(1100), gain_db: -6.0, bright: 0.7 })
+    score.boom(audio.BoomSpec { at_ns: ms(WIDE), midi: 26.0, decay_ms: 1600.0 })
+    score.braam(audio.BraamSpec { at_ns: ms(WIDE), dur_ns: ms(2300), midi: 26.0, swell_ms: 80.0, vel: 0.85 })
+    score.boom(audio.BoomSpec { at_ns: ms(WIDE + BEAT), midi: 26.0, vel: 0.8 })
+    score.braam(audio.BraamSpec { at_ns: ms(WIDE + 4 * BEAT), dur_ns: ms(2000), midi: 29.0, swell_ms: 80.0, vel: 0.85 })
+    score.boom(audio.BoomSpec { at_ns: ms(WIDE + 4 * BEAT), midi: 29.0, decay_ms: 1100.0 })
+    score.drums(kit, .Kick, 6, 7, "......x...x.....", "......7...8.....")
+    score.drums(kit, .Clap, 6, 7, "........x.......", "........8.......")
+    score.drums(kit, .ClosedHat, 6, 7, "x.x.x.x.x.x.x.xx", "5.3.5.3.5.3.5.43")
+    score.boom(audio.BoomSpec { at_ns: ms(SIGN), midi: 26.0, vel: 0.7, decay_ms: 1500.0 })
+    let track = audio.sfx.Track.new(ms(END), 48000u32)
+    track.mix_buffer(score.bounce_raw(audio.KitBank.empty()), 0, -3.0)
+    let pulse: [u64; 8] = [0, 1200, 2400, 3150, 3750, 4200, SIGN, SIGN + 1200]
+    for beat in pulse {
+        track.sub_lock(ms(beat), 78.0, 44.0, 240.0, 0.75)
+        track.sub_lock(ms(beat + 210), 66.0, 40.0, 200.0, 0.48)
+    }
+    track.sweep(ms(SPIN), 2380.0, 120.0, 3400.0, 1.4, -0.3, 0.3, 0.5)
+    track.glide_tone(ms(SPIN), 2380.0, 58.0, 700.0, 0.2, -0.2, 0.16)
+    track.add_cinema_impact(at_s(HIT), 0.8, -6.0)
+    track.strike(ms(HIT), .Glass, 587.33, 1400.0, 0.8, 0.0, 0.42)
+    let notes: [f64; 7] = [1174.66, 1046.5, 880.0, 698.46, 587.33, 587.33, 440.0]
+    for i in 0..7 {
+        let hit = ROW + i * BEAT
+        let side: f32 = if i % 2 == 0 { 0.25 } else { -0.25 }
+        track.sweep(ms(hit - 230), 300.0, 500.0, 5200.0, 1.0, 0.4, -0.4, 0.2)
+        track.strike(ms(hit), .Glass, notes[i], 700.0, 0.9, side, 0.5)
+        track.add_cinema_impact(at_s(hit), 1.2, -7.0)
+        track.sub_lock(ms(hit), 92.0, 40.0, 320.0, 0.9)
+    }
+    track.add_cinema_impact(at_s(WIDE), 0.7, -5.0)
+    track.add_cinema_impact(at_s(WIDE + BEAT), 0.85, -8.0)
+    for i in 0..21 { track.strike(ms(WIDE + i * 55 + 260), .Glass, 1760.0 - i.to_f64() * 52.0, 260.0, 0.6, (i.to_f32() - 10.0) / 12.0, 0.11) }
+    track.add_cinema_impact(at_s(WIDE + 4 * BEAT), 0.8, -7.0)
+    track.glide_tone(ms(LAND), 70.0, 520.0, 1500.0, 0.0, 0.0, 0.5)
+    track.tap(ms(LAND), 640.0, 0.6, 90.0, 0.2, 0.0, 0.35)
+    track.chime(ms(LAND + 30), 1174.66, 1700.0, 0.25, 0.1, 0.16)
+    track.chime(ms(LAND + 210), 1760.0, 1300.0, 0.2, -0.2, 0.06)
+    track.master_clean(-14.5, -1.5)
+}
+
+priv fn at_s(at: u64) -> f64 { at.to_f64() / 1000.0 }
+
+priv const WAV: str = "target/toxscreen.wav"
+
+priv fn scene() -> bloodshot.Scene<Lab> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let faces = "/System/Library/Fonts/Avenir Next Condensed.ttc"
+    if !bloodshot.register_font_file("$faces#AvenirNextCondensed-Heavy", HEAVY)
+        || !bloodshot.register_font_file("$faces#AvenirNextCondensed-Medium", BOOK) {
+        fail bloodshot.Error { kind: .Host, detail: "Avenir Next Condensed is not installed" }
+    }
+    let g = bloodshot.Geometry3D {}
+    let lab = build_lab(mut g)
+    let seq = bloodshot.Seq.new()
+    let marks: Vec<(str, u64)> = [("Hook", 0), ("Spin", SPIN), ("Slack", HIT), ("Row", ROW), ("Wide", WIDE), ("Drop", DROP), ("Land", LAND), ("Sign", SIGN)]
+    for mark in marks {
+        seq.seek(ms(mark.1))
+        let _ = seq.beat(mark.0)
+    }
+    seq.seek(ms(END))
+    bloodshot.write_wav_i16(WAV, soundtrack())?
+    bloodshot.Scene<Lab> {
+        title: "Toxscreen", duration_ns: ms(END), rig: move lab, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [bloodshot.AudioClip { fade_in_ns: ms(60), fade_out_ns: ms(600), ..bloodshot.AudioClip.single(WAV) }]
+        cuts: [ms(WIDE), ms(DROP)]
+        fonts: [
+            bloodshot.FontSpec { slot: HEAVY, spec: "AvenirNextCondensed-Heavy" }
+            bloodshot.FontSpec { slot: BOOK, spec: "AvenirNextCondensed-Medium" }
+        ]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        let film = try { scene()? } catch {
+            e => { std.sys.Stdio.eprintln("Toxscreen: ${e.detail}"); return 1 }
+        }
+        bloodshot.run_cli(film)
+    }
+}

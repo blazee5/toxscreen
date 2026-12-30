@@ -1,0 +1,63 @@
+namespace toxscreen
+
+priv const RED: str = "\x1b[31m"
+priv const BOLD: str = "\x1b[1m"
+priv const DIM: str = "\x1b[2m"
+priv const RESET: str = "\x1b[0m"
+priv const BAR: u64 = 24
+priv const NAME: u64 = 26
+
+priv fn pad_right(s: str, width: u64) -> str {
+    let out = s.clone()
+    for _ in s.str_width()..width { out.push(" ") }
+    out
+}
+
+priv fn pad_left(s: str, width: u64) -> str {
+    let out = ""
+    for _ in s.str_width()..width { out.push(" ") }
+    out.push(s)
+    out
+}
+
+priv fn repeat(s: str, n: u64) -> str {
+    let out = ""
+    for _ in 0..n { out.push(s) }
+    out
+}
+
+pub fn size(bytes: u64) -> str {
+    let mb = (bytes + 500_000) / 1_000_000
+    if mb < 1000 { return "$mb MB" }
+    let tenths = (mb + 50) / 100
+    "${tenths / 10}.${tenths % 10} GB"
+}
+
+pub fn render(s: Screen, color: bool) -> str {
+    let (red, bold, dim, reset) = if color { (RED, BOLD, DIM, RESET) } else { ("", "", "", "") }
+    let rule = repeat("─", NAME + BAR + 26)
+    let out = "\n  ${bold}TOXSCREEN${reset}   ${dim}heavy metal panel: chromium (Cr)${reset}\n  $dim$rule$reset\n"
+    for one in s.positive {
+        let filled = (one.percent() * BAR + 50) / 100
+        out.push("  ${pad_right(one.app, NAME)}${pad_left(size(one.total), 8)}   ")
+        out.push("$red${repeat("█", filled)}$reset$dim${repeat("░", BAR - filled)}$reset")
+        out.push("  ${pad_left("${one.percent()}%", 4)}  ${pad_left(size(one.chromium), 7)}\n")
+    }
+    out.push("  $dim$rule$reset\n")
+    if s.positive.is_empty() {
+        out.push("  ${bold}NEGATIVE${reset}   no bundled chromium in ${s.negative} apps\n")
+    } else {
+        let copies = s.positive.len()
+        let noun = if copies == 1 { "copy" } else { "copies" }
+        out.push("  $red${bold}POSITIVE${reset}   $copies $noun of chromium, ${size(s.chromium())}\n")
+        out.push("  ${dim}clean apps: ${s.negative}${reset}\n")
+    }
+    if !s.browsers.is_empty() {
+        out.push("  ${dim}not counted, real browsers: ${std.text.join(s.browsers, ", ")}${reset}\n")
+    }
+    if !s.unreadable.is_empty() {
+        out.push("  ${red}incomplete: ${s.unreadable.len()} folders could not be read${reset}\n")
+    }
+    out.push("\n")
+    out
+}

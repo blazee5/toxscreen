@@ -1,0 +1,32 @@
+namespace toxscreen
+
+@derive(cli.Command)
+@cli.Command(name: "toxscreen", about: "Finds every bundled copy of Chromium on your Mac")
+pub struct Args {
+    @cli.Command(help: "Print the result as JSON")
+    json: bool,
+    @cli.Command(positional: true, help: "Folders to screen, /Applications if none")
+    folders: Vec<str>,
+}
+
+priv fn run(args: Args) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let roots: Vec<str> = if args.folders.is_empty() { ["/Applications"] } else { args.folders.clone() }
+    let screen = scan(roots)?
+    let text = if args.json { "${std.json.encode(screen)}\n" } else { render(screen, std.sys.Stdio.is_tty(1)) }
+    std.sys.Stdio.write_out(text)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = try { cli.parse<Args>(std.os.args())? } catch { u => return cli.report(u) }
+        try {
+            run(args)?
+            0
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln("toxscreen: ${std.text.show(e)}")
+                1
+            }
+        }
+    }
+}

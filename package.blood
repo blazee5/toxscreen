@@ -1,0 +1,9 @@
+Package {
+    name: "toxscreen"
+    version: "0.1.0"
+    entry: "toxscreen.main"
+    batches: [
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["toxscreen_tests.blood"] }
+        Batch { name: "main", include: ["*.blood"], exclude: ["film/*"] }
+    ]
+}

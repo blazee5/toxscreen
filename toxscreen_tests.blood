@@ -1,0 +1,84 @@
+namespace toxscreen
+
+priv fn put(path: str, bytes: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.Fs.write(path, Vec.filled(bytes, 0u8))?
+}
+
+priv fn put_electron(app: str, framework: str, engine: u64, own: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "$app/Contents/Frameworks/$framework.framework/Versions/A"
+    put("$dir/Resources/icudtl.dat", 10)?
+    put("$dir/Resources/resources.pak", 10)?
+    put("$dir/engine", engine - 20)?
+    put("$app/Contents/Resources/app.asar", own)?
+}
+
+test "a bundled engine is measured against the whole app" {
+    provide { std.sys.MemFs } {
+        put_electron("/Apps/Chat.app", "Electron Framework", 900, 100)?
+        let got = scan(["/Apps"])?
+        assert got.positive == [Specimen { app: "Chat", total: 1000, chromium: 900 }]
+        assert got.positive[0].percent() == 90
+    }
+}
+
+test "a renamed engine is still found" {
+    provide { std.sys.MemFs } {
+        put_electron("/Apps/Sneaky.app", "Codex Framework", 500, 500)?
+        assert scan(["/Apps"])?.positive.len() == 1
+    }
+}
+
+test "flutter ships icu data and is not chromium" {
+    provide { std.sys.MemFs } {
+        put("/Apps/Flutter.app/Contents/Frameworks/FlutterMacOS.framework/icudtl.dat", 50)?
+        let got = scan(["/Apps"])?
+        assert got.positive.is_empty()
+        assert got.negative == 1
+    }
+}
+
+test "a real browser is allowed its own engine" {
+    provide { std.sys.MemFs } {
+        put_electron("/Apps/Browser.app", "Browser Framework", 900, 100)?
+        std.sys.write_text("/Apps/Browser.app/Contents/Info.plist", "<string>https</string>")?
+        let got = scan(["/Apps"])?
+        assert got.positive.is_empty()
+        assert got.browsers == ["Browser"]
+    }
+}
+
+test "electron is never a real browser, whatever links it claims" {
+    provide { std.sys.MemFs } {
+        put_electron("/Apps/Editor.app", "Electron Framework", 900, 100)?
+        std.sys.write_text("/Apps/Editor.app/Contents/Info.plist", "<string>https</string>")?
+        let got = scan(["/Apps"])?
+        assert got.browsers.is_empty()
+        assert got.positive.len() == 1
+    }
+}
+
+test "worst case comes first and one folder of nesting is searched" {
+    provide { std.sys.MemFs } {
+        put_electron("/Apps/Mild.app", "Electron Framework", 200, 800)?
+        put_electron("/Apps/Suite/Severe.app", "Electron Framework", 900, 100)?
+        let got = scan(["/Apps"])?
+        assert [one.app.clone() for one in got.positive] == ["Severe", "Mild"]
+        assert got.chromium() == 1100
+    }
+}
+
+test "the report states the verdict" {
+    let clean = Screen { positive: [], negative: 3, browsers: [], unreadable: [] }
+    assert render(clean, false).contains("NEGATIVE   no bundled chromium in 3 apps")
+    let ill = Screen { positive: [Specimen { app: "Chat", total: 280_000_000, chromium: 257_000_000 }], ..clean }
+    let text = render(ill, false)
+    assert text.contains("POSITIVE   1 copy of chromium, 257 MB")
+    assert text.contains("92%")
+    assert !text.contains("\x1b")
+}
+
+test "sizes switch to gigabytes" {
+    assert size(999_400_000) == "999 MB"
+    assert size(6_149_000_000) == "6.1 GB"
+}
